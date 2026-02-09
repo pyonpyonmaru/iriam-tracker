@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>3分ごとのデータ（グループ対応）</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+body { font-family: Arial, sans-serif; padding: 20px; }
+h1,h2{text-align:center;}
+canvas{display:block;margin:0 auto;}
+form{text-align:center;margin-bottom:20px;}
+select,input,button{margin:0 5px;}
+table{width:60%;margin:0 auto;border-collapse:collapse;}
+th,td{border:1px solid #ccc;padding:5px 10px;text-align:center;}
+th{background-color:#f2f2f2;}
+</style>
+</head>
+<body>
+
+<h1>3分ごとのデータ（グループ別表示）</h1>
+
+<form id="inputForm">
+グループ:
+<select name="group" required>
+<option>D</option><option>C1</option><option>C2</option><option>C3</option>
+<option>C4</option><option>C5</option>
+<option>B1</option><option>B2</option><option>B3</option>
+<option>A1</option><option>A2</option><option>A3</option>
+<option>S1</option><option>S2</option><option>S3</option>
+</select>
+値:
+<input type="number" name="value" required>
+<button type="submit">追加</button>
+</form>
+
+<div style="text-align:center;margin-bottom:15px;">
+表示グループ:
+<select id="viewGroup">
+<option>D</option><option>C1</option><option>C2</option>...
+</select>
+日付:
+<input type="date" id="viewDate">
+</div>
+
+<canvas id="myChart" width="600" height="300"></canvas>
+
+<h2>データ表（時刻 / 値）</h2>
+<table id="dataTable">
+<thead><tr><th>時刻</th><th>値</th></tr></thead>
+<tbody></tbody>
+</table>
+
+<script>
+let chart = null;
+
+async function loadData() {
+    const viewGroup = document.getElementById("viewGroup").value;
+    const viewDate = document.getElementById("viewDate").value;
+    let url = `/data?group=${viewGroup}`;
+    if(viewDate) url += `&date=${viewDate}`;
+
+    try {
+        const res = await fetch(url);
+        const json = await res.json();
+        const filtered = json.data;
+        const labels = filtered.map(d => d.time);
+        const values = filtered.map(d => d.value);
+
+        let predictionData = new Array(values.length).fill(null);
+
+        // 今日のデータのみ予測表示
+        const today = new Date().toISOString().slice(0,10);
+        if(!viewDate || viewDate===today){
+            let predRes = await fetch(`/predict?group=${viewGroup}&slots=5`);
+            let predJson = await predRes.json();
+            let predictions = predJson.predictions || [];
+            predictions.forEach(p=>{
+                labels.push(p.time);
+                predictionData.push(p.value);
+            });
+        }
+
+        if(!chart){
+            const ctx = document.getElementById("myChart").getContext("2d");
+            chart = new Chart(ctx,{
+                type:"line",
+                data:{
+                    labels:labels,
+                    datasets:[
+                        {label:`グループ ${viewGroup}`, data:values, borderColor:"blue", backgroundColor:"rgba(0,0,255,0.1)", borderWidth:2},
+                        {label:"予測値（次）", data:predictionData, borderColor:"red", borderDash:[5,5], borderWidth:2}
+                    ]
+                },
+                options:{responsive:true, scales:{y:{beginAtZero:true}}}
+            });
+        } else {
+            chart.data.labels = labels;
+            chart.data.datasets[0].data = values;
+            chart.data.datasets[0].label = `グループ ${viewGroup}`;
+            chart.data.datasets[1].data = predictionData;
+            chart.update();
+        }
+
+        // 表更新
+        const tbody = document.querySelector("#dataTable tbody");
+        tbody.innerHTML="";
+        filtered.forEach(d=>{
+            const tr = document.createElement("tr");
+            tr.innerHTML = `<td>${d.time}</td><td>${d.value}</td>`;
+            tbody.appendChild(tr);
+        });
+
+    } catch(e){
+        console.error("読み込みエラー", e);
+    }
+}
+
+// 追加
+document.getElementById("inputForm").addEventListener("submit", async (e)=>{
+    e.preventDefault();
+    const formData = new FormData(e.target);
+    await fetch("/add-data",{method:"POST",body:formData});
+    e.target.reset();
+    loadData();
+});
+
+// グループや日付変更時に更新
+document.getElementById("viewGroup").addEventListener("change", loadData);
+document.getElementById("viewDate").addEventListener("change", loadData);
+
+loadData();
+setInterval(loadData, 30000);
+</script>
+
+</body>
+</html>
